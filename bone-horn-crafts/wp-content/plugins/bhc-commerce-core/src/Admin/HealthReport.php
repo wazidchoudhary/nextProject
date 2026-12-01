@@ -350,6 +350,26 @@ final class HealthReport {
 			$real[] = (string) $id;
 		}
 
+		// A development store with nothing but the demo gateways is set up the
+		// way the seeder intends, not broken. Warning about it failed every
+		// `health-check --strict` run in CI, where that is the only correct
+		// state. Production cannot reach this branch at all: GatewayGuard
+		// strips the demo gateways from the available list read above. What
+		// still warns is the case that matters anywhere — a demo gateway
+		// sitting beside a real one, where a customer can pick the one that
+		// takes no money.
+		if ( [] !== $demo && [] === $real && 'production' !== wp_get_environment_type() ) {
+			return [
+				'label'  => $label,
+				'status' => 'pass',
+				'detail' => sprintf(
+					/* translators: %s: comma-separated gateway ids. */
+					__( 'Development store with demo gateways only (%s). They take no payment, and are removed from checkout on production.', 'bhc-commerce-core' ),
+					implode( ', ', $demo )
+				),
+			];
+		}
+
 		if ( [] !== $demo ) {
 			return [
 				'label'  => $label,
