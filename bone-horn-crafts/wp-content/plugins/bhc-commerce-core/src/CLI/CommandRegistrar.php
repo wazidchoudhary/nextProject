@@ -47,7 +47,88 @@ final class CommandRegistrar {
 		$this->register_demo_commands();
 		$this->register_import_commands();
 		$this->register_payment_commands();
+		$this->register_currency_commands();
 		$this->register_setup_commands();
+	}
+
+	/**
+	 * `wp bhc currency status|reprice`.
+	 */
+	private function register_currency_commands(): void {
+		$container = $this->container;
+
+		WP_CLI::add_command(
+			'bhc currency status',
+			static function ( array $args, array $assoc_args ) use ( $container ): void {
+				unset( $args, $assoc_args );
+
+				$currencies = $container->get( \BoneHornCrafts\Core\Pricing\Currency\StoreCurrencies::class );
+				$migration  = get_option( \BoneHornCrafts\Core\Pricing\Currency\StoreCurrencyMigration::DONE_OPTION, false );
+
+				WP_CLI::log( sprintf( 'Checkout currency: %s', $currencies->store() ) );
+
+				foreach ( array_keys( $currencies->choices() ) as $code ) {
+					if ( $code !== $currencies->store() ) {
+						WP_CLI::log( sprintf( 'Rate:              %s', $currencies->rate_text( $code ) ) );
+					}
+				}
+
+				global $wpdb;
+
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- One-off operator report.
+				$rows = $wpdb->get_results(
+					$wpdb->prepare(
+						"SELECT pm.meta_value AS code, p.post_type AS type, COUNT(*) AS n
+						FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+						WHERE pm.meta_key = %s AND p.post_status NOT IN ('trash', 'auto-draft')
+						GROUP BY pm.meta_value, p.post_type",
+						\BoneHornCrafts\Core\Product\ProductMeta::PRICE_CURRENCY
+					),
+					ARRAY_A
+				);
+
+				if ( [] === $rows ) {
+					WP_CLI::log( sprintf( 'Products:          all priced in %s', $currencies->store() ) );
+				}
+
+				foreach ( (array) $rows as $row ) {
+					WP_CLI::log( sprintf( 'Priced in %s:      %d %s', $row['code'], (int) $row['n'], 'product_variation' === $row['type'] ? 'variations' : 'products' ) );
+				}
+
+				if ( is_array( $migration ) ) {
+					WP_CLI::log( sprintf( 'Store migration:   %s -> %s on %s', $migration['from'], $migration['to'], gmdate( 'Y-m-d H:i', (int) $migration['at'] ) . ' UTC' ) );
+				}
+
+				if ( 'INR' === $currencies->store() ) {
+					WP_CLI::warning( 'Checkout currency is INR. PayPal does not accept rupees from buyers outside India.' );
+				}
+			},
+			[
+				'shortdesc' => 'Show the checkout currency, exchange rates and how many products are priced in each currency.',
+			]
+		);
+
+		WP_CLI::add_command(
+			'bhc currency reprice',
+			static function ( array $args, array $assoc_args ) use ( $container ): void {
+				unset( $args, $assoc_args );
+
+				$result = $container->get( \BoneHornCrafts\Core\Pricing\Currency\ProductCurrency::class )->reprice_all();
+
+				WP_CLI::success(
+					sprintf(
+						'%d checked, %d recalculated, %d skipped for lack of a rate.',
+						$result['checked'],
+						$result['changed'],
+						$result['skipped']
+					)
+				);
+			},
+			[
+				'shortdesc' => 'Recalculate the charged price of every product priced in another currency, at the current rates.',
+				'longdesc'  => "Saving a new rate on the settings screen already does this. Use it after changing rates some other way, for example with `wp option patch update bhc_settings exchange_rate_inr 87.5`.\n\n## EXAMPLES\n\n    wp bhc currency reprice",
+			]
+		);
 	}
 
 	/**

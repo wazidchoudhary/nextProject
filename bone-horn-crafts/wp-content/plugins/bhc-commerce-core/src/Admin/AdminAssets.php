@@ -13,6 +13,7 @@ defined( 'ABSPATH' ) || exit;
 
 use BoneHornCrafts\Core\Contracts\HookableInterface;
 use BoneHornCrafts\Core\Plugin;
+use BoneHornCrafts\Core\Product\Admin\CurrencyFields;
 use BoneHornCrafts\Core\Product\Admin\QuickImageColumn;
 
 /**
@@ -26,10 +27,11 @@ final class AdminAssets implements HookableInterface {
 	/**
 	 * Constructor.
 	 *
-	 * @param Plugin           $plugin Plugin instance (for asset URLs).
-	 * @param QuickImageColumn $images List-table image editor.
+	 * @param Plugin           $plugin   Plugin instance (for asset URLs).
+	 * @param QuickImageColumn $images   List-table image editor.
+	 * @param CurrencyFields   $currency Pricing currency fields.
 	 */
-	public function __construct( private Plugin $plugin, private QuickImageColumn $images ) {}
+	public function __construct( private Plugin $plugin, private QuickImageColumn $images, private CurrencyFields $currency ) {}
 
 	/**
 	 * {@inheritDoc}
@@ -92,6 +94,22 @@ final class AdminAssets implements HookableInterface {
 				[],
 				$this->plugin->version(),
 				true
+			);
+		}
+
+		if ( $is_product || $is_list ) {
+			wp_enqueue_script(
+				'bhc-admin-currency',
+				$this->plugin->url() . 'assets/js/admin-currency.js',
+				[],
+				$this->plugin->version(),
+				true
+			);
+
+			wp_add_inline_script(
+				'bhc-admin-currency',
+				'window.bhcCurrency = ' . wp_json_encode( $this->currency->script_data() ) . ';',
+				'before'
 			);
 		}
 

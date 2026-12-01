@@ -3,7 +3,7 @@
  * Plugin Name:       Bone Horn Crafts Commerce Core
  * Plugin URI:        https://www.bonehorncrafts.com/
  * Description:       Business logic for the Bone Horn Crafts store: merchandising badges, craft attributes, tiered pricing, wishlist, recommendations, faceted search, export-ready order metadata, REST API, caching, background jobs and WP-CLI tooling.
- * Version:           1.0.0
+ * Version:           1.1.0
  * Requires at least: 6.5
  * Requires PHP:      8.2
  * Author:            Bone Horn Crafts
@@ -24,7 +24,7 @@ namespace BoneHornCrafts\Core;
 
 defined( 'ABSPATH' ) || exit;
 
-const VERSION     = '1.0.0';
+const VERSION     = '1.1.0';
 const MIN_PHP     = '8.2';
 const MIN_WP      = '6.5';
 const MIN_WC      = '8.0';

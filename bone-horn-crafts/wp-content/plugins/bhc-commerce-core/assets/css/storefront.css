@@ -303,6 +303,19 @@
 	color: var(--bhc-color-muted);
 }
 
+/* What a product priced in rupees or euros is charged at checkout, beside its
+   own-currency price. Supporting information like the unit of sale, so it
+   takes the same muted treatment; nowrap keeps "≈ $5.68" from splitting
+   across a line in a narrow card. */
+.bhc-price__converted {
+	display: inline-block;
+	margin-left: 0.25rem;
+	font-size: 0.8125rem;
+	font-weight: 400;
+	color: var(--bhc-color-muted);
+	white-space: nowrap;
+}
+
 /* Sale saving. Sits inline after the was/now pair, and must not out-shout the
    price itself — the discount is supporting information, not the headline. */
 .bhc-price__savings {

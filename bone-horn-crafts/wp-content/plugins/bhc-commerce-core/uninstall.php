@@ -29,7 +29,7 @@ BoneHornCrafts\Core\Support\Autoloader::register( 'BoneHornCrafts\\Core', __DIR_
 
 BoneHornCrafts\Core\Database\Schema::drop();
 
-foreach ( [ 'bhc_settings', 'bhc_db_version', 'bhc_install_pending', 'bhc_account_endpoints_version' ] as $bhc_option ) {
+foreach ( [ 'bhc_settings', 'bhc_db_version', 'bhc_install_pending', 'bhc_account_endpoints_version', 'bhc_store_currency_migration' ] as $bhc_option ) {
 	delete_option( $bhc_option );
 }
 

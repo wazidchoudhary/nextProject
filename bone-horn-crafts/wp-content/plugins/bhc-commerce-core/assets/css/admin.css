@@ -138,3 +138,34 @@ a.bhc-admin__tile:focus {
 .bhc-image-field__actions {
 	margin: 0;
 }
+
+/* Pricing currency ------------------------------------------------------ */
+
+/* WooCommerce's own price fields, read-only while a product is priced in
+   another currency: they preview the charged price, they are not for typing. */
+input.bhc-derived-price[readonly] {
+	background: #f6f7f7;
+	color: #50575e;
+}
+
+.bhc-source-prices--variation {
+	clear: both;
+}
+
+.bhc-source-prices__note .description {
+	display: block;
+}
+
+.column-bhc_currency {
+	width: 5.5em;
+}
+
+.bhc-currency-code {
+	font-variant-numeric: tabular-nums;
+	color: #50575e;
+}
+
+.bhc-currency-code--foreign {
+	font-weight: 600;
+	color: #7a5c3e;
+}

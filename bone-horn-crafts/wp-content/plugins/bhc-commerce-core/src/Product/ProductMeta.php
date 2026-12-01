@@ -38,6 +38,17 @@ final class ProductMeta {
 	public const UNIT_OF_SALE      = '_bhc_unit_of_sale';
 
 	/**
+	 * Currency the product's own prices are in. On a variable product this is
+	 * the shop owner's choice; on a simple product or a variation it records
+	 * which currency the two source prices below are written in. Absent means
+	 * the store currency, which is every product until somebody chooses
+	 * otherwise.
+	 */
+	public const PRICE_CURRENCY       = '_bhc_price_currency';
+	public const SOURCE_REGULAR_PRICE = '_bhc_source_regular_price';
+	public const SOURCE_SALE_PRICE    = '_bhc_source_sale_price';
+
+	/**
 	 * Every key the plugin owns. Used by the demo reset command and by the
 	 * REST schema so nothing drifts out of sync.
 	 *
@@ -58,6 +69,9 @@ final class ProductMeta {
 			self::ORIGIN_COUNTRY,
 			self::EXPORT_HS_DESC,
 			self::UNIT_OF_SALE,
+			self::PRICE_CURRENCY,
+			self::SOURCE_REGULAR_PRICE,
+			self::SOURCE_SALE_PRICE,
 		];
 	}
 
@@ -240,6 +254,36 @@ final class ProductMeta {
 	 */
 	public static function unit_of_sale( WC_Product $product ): string {
 		return (string) self::read( $product, self::UNIT_OF_SALE );
+	}
+
+	/**
+	 * Currency code stored against a product or variation, or '' for none.
+	 *
+	 * Fast-path read for rendering. Code that is in the middle of changing a
+	 * product reads the CRUD object instead, so it sees its own unsaved writes.
+	 *
+	 * @param WC_Product $product Product or variation.
+	 */
+	public static function price_currency( WC_Product $product ): string {
+		return strtoupper( (string) self::read( $product, self::PRICE_CURRENCY ) );
+	}
+
+	/**
+	 * Regular price in the product's own currency, or ''.
+	 *
+	 * @param WC_Product $product Product or variation.
+	 */
+	public static function source_regular_price( WC_Product $product ): string {
+		return (string) self::read( $product, self::SOURCE_REGULAR_PRICE );
+	}
+
+	/**
+	 * Sale price in the product's own currency, or ''.
+	 *
+	 * @param WC_Product $product Product or variation.
+	 */
+	public static function source_sale_price( WC_Product $product ): string {
+		return (string) self::read( $product, self::SOURCE_SALE_PRICE );
 	}
 
 	/**

@@ -19,6 +19,9 @@ use BoneHornCrafts\Core\Container;
 use BoneHornCrafts\Core\Contracts\ContainerInterface;
 use BoneHornCrafts\Core\Database\Installer;
 use BoneHornCrafts\Core\Jobs\Scheduler;
+use BoneHornCrafts\Core\Pricing\Currency\ProductCurrency;
+use BoneHornCrafts\Core\Pricing\Currency\StoreCurrencies;
+use BoneHornCrafts\Core\Product\Admin\CurrencyFields;
 use BoneHornCrafts\Core\Product\Admin\QuickImageColumn;
 use BoneHornCrafts\Core\Store\BusinessDetails;
 use BoneHornCrafts\Core\Store\PlaceholderContactRepair;
@@ -101,7 +104,9 @@ final class AdminServiceProvider extends AbstractServiceProvider {
 			SettingsPage::class,
 			static fn ( Container $c ): SettingsPage => new SettingsPage(
 				$c->get( Options::class ),
-				$c->get( CacheManager::class )
+				$c->get( CacheManager::class ),
+				$c->get( StoreCurrencies::class ),
+				$c->get( ProductCurrency::class )
 			)
 		);
 
@@ -118,7 +123,8 @@ final class AdminServiceProvider extends AbstractServiceProvider {
 			AdminAssets::class,
 			static fn ( Container $c ): AdminAssets => new AdminAssets(
 				$c->get( Plugin::class ),
-				$c->get( QuickImageColumn::class )
+				$c->get( QuickImageColumn::class ),
+				$c->get( CurrencyFields::class )
 			)
 		);
 	}

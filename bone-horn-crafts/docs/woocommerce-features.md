@@ -127,6 +127,70 @@ is the price the archive advertises.
 **Unit suffix.** A unit of sale ("per matched pair", "set of 6") is appended to
 the price so a number is never ambiguous.
 
+### Pricing currency per product
+
+Every product can be priced in US dollars, euros or Indian rupees. The choice
+is a **Pricing currency** select at the top of the product editor's General tab,
+a **Currency** column in the products list, and a select in quick edit and bulk
+edit. A product with nothing chosen is priced in the store currency, which is
+every product until somebody changes one.
+
+**What customers pay never changes currency.** The store currency
+(WooCommerce → Settings → General) is what the cart, the order and PayPal are
+in; one order can only be in one currency, and PayPal does not take rupees from
+buyers outside India. A product priced in rupees shows its rupee price on the
+shop and product pages, with what it is charged beside it — `₹792.00 ≈ $9.00` —
+and the cart charges the dollar amount.
+
+**WooCommerce's price fields always hold the charged price.** That is the design
+decision everything else follows from. A product priced in rupees keeps its
+rupee prices in `_bhc_source_regular_price` / `_bhc_source_sale_price` beside a
+`_bhc_price_currency` code, and its regular and sale price fields are the dollar
+amounts derived from them. So everything built on those fields — the price
+lookup table behind sorting and the price filter, the cart, PayPal, the Google
+listing feed, analytics, the schema `Offer` — stays in one currency with no
+conversion filter for any of it to miss. The alternative, storing rupees in the
+price fields and converting on read, mis-sorts the catalogue the moment two
+currencies are mixed, because the lookup table is written from the raw values.
+
+`Pricing\Currency\ProductCurrency` keeps the two sides in step, and whichever was
+edited last wins:
+
+| Edited | What happens |
+|---|---|
+| Rupee or euro price, in the product editor | Charged price recomputed from it at the current rate |
+| Charged price, anywhere else (quick edit, bulk edit, CSV import, REST, WooCommerce's bulk variation actions) | Rupee or euro price re-derived from it, by the `woocommerce_before_product_object_save` hook |
+| An exchange rate, on the settings screen | Every product priced in that currency repriced from its own-currency price; the screen reports how many changed |
+| Currency, in the products list | Charged price kept, own-currency price re-expressed. The list has no own-currency price field to type into |
+| Currency, in the product editor | The editor re-expresses the current charged price in the new currency, so switching never changes what customers pay until a new price is typed |
+
+On a variable product the parent records the choice and each variation carries
+its own prices, stamped with the currency they are in. WooCommerce saves
+variations over ajax *before* it submits the product form, so each variation
+posts the currency on screen in a hidden field rather than reading the parent's
+stored one, which at that moment is still the old value. The parent's save then
+brings any variation that was not on screen into the new currency.
+
+**Exchange rates** are on Bone Horn Crafts → Settings, quoted as "1 USD = N"
+because that is how a rate reads off a bank statement. They are starting values
+(0.86 EUR, 88 INR), not live rates, and they are deliberately not fetched
+automatically: a feed that moves every customer-facing price daily, without the
+shop owner seeing it happen, is a pricing decision nobody made. A rate of zero
+or a non-number is rejected and the previous rate kept. The arithmetic itself is
+`Pricing\Currency\ExchangeRates`, WordPress-free and unit tested; it rounds once,
+at the end, so a cross-rate cannot drift a cent.
+
+**Quantity price tiers stay in the store currency.** Tier prices are absolute
+amounts charged in the cart, so they are entered and shown in dollars whatever
+the product's own currency.
+
+**The production store was moved from INR to USD.** Its WooCommerce currency was
+INR while every price in it had been entered as a dollar amount — a Viking
+drinking horn at "₹10.00". `Pricing\Currency\StoreCurrencyMigration` switches an
+INR store to USD once, on the schema upgrade to version 5, without touching a
+single price, and records that it ran so a store deliberately put back on rupees
+is left alone.
+
 ---
 
 ## Product data
@@ -326,7 +390,15 @@ wp bhc health-check [--format=<format>] [--strict]
 wp bhc demo seed [--products=<n>] [--orders=<n>] [--skip-images] [--skip-content] [--skip-index]
 wp bhc demo reset [--yes] [--orphans]
 wp bhc demo status
+wp bhc currency status
+wp bhc currency reprice
 ```
+
+`currency status` prints the checkout currency, the rates and how many products
+and variations are priced in each currency, and warns if the checkout currency
+is INR. `currency reprice` recomputes every charged price at the current rates;
+saving a rate on the settings screen already does this, so it is for rates
+changed some other way.
 
 `health-check` prints the checks as a table (or JSON, which also carries the full
 report), then says what it found. A failing check exits non-zero. A warning

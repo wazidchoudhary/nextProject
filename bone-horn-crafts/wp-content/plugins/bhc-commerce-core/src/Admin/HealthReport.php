@@ -324,6 +324,18 @@ final class HealthReport {
 			];
 		}
 
+		// Checked first because it is the one problem that hides PayPal while
+		// every gateway setting looks correct: PayPal does not take rupees from
+		// buyers outside India, so a store charging in INR loses the PayPal
+		// buttons at checkout with nothing on the payments screen saying why.
+		if ( 'INR' === get_woocommerce_currency() ) {
+			return [
+				'label'  => $label,
+				'status' => 'warn',
+				'detail' => __( 'The store currency is INR. PayPal does not accept rupees from buyers outside India, so PayPal cannot take payment. Set the currency to USD under WooCommerce → Settings → General.', 'bhc-commerce-core' ),
+			];
+		}
+
 		$demo_titles = [ 'Pay on invoice (demo)', 'Bank transfer (demo)' ];
 		$real        = [];
 		$demo        = [];

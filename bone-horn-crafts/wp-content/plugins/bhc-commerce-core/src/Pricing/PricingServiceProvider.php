@@ -15,6 +15,10 @@ use BoneHornCrafts\Core\AbstractServiceProvider;
 use BoneHornCrafts\Core\Container;
 use BoneHornCrafts\Core\Contracts\ContainerInterface;
 use BoneHornCrafts\Core\Contracts\LoggerInterface;
+use BoneHornCrafts\Core\Pricing\Currency\CurrencyPriceDisplay;
+use BoneHornCrafts\Core\Pricing\Currency\ProductCurrency;
+use BoneHornCrafts\Core\Pricing\Currency\StoreCurrencies;
+use BoneHornCrafts\Core\Pricing\Currency\StoreCurrencyMigration;
 use BoneHornCrafts\Core\Pricing\Rules\WholesaleTierRule;
 use BoneHornCrafts\Core\Support\Options;
 use BoneHornCrafts\Core\Support\Template;
@@ -41,6 +45,32 @@ final class PricingServiceProvider extends AbstractServiceProvider {
 		$container->singleton(
 			PriceFormatter::class,
 			static fn ( Container $c ): PriceFormatter => new PriceFormatter( $c->get( DiscountCalculator::class ) )
+		);
+
+		$container->singleton(
+			StoreCurrencies::class,
+			static fn ( Container $c ): StoreCurrencies => new StoreCurrencies( $c->get( Options::class ) )
+		);
+
+		$container->singleton(
+			ProductCurrency::class,
+			static fn ( Container $c ): ProductCurrency => new ProductCurrency(
+				$c->get( StoreCurrencies::class ),
+				$c->get( LoggerInterface::class )
+			)
+		);
+
+		$container->singleton(
+			CurrencyPriceDisplay::class,
+			static fn ( Container $c ): CurrencyPriceDisplay => new CurrencyPriceDisplay(
+				$c->get( ProductCurrency::class ),
+				$c->get( StoreCurrencies::class )
+			)
+		);
+
+		$container->singleton(
+			StoreCurrencyMigration::class,
+			static fn ( Container $c ): StoreCurrencyMigration => new StoreCurrencyMigration( $c->get( LoggerInterface::class ) )
 		);
 
 		$container->singleton(
@@ -75,6 +105,24 @@ final class PricingServiceProvider extends AbstractServiceProvider {
 	 * @param ContainerInterface $container Container instance.
 	 */
 	public function boot( ContainerInterface $container ): void {
-		$this->hook( $container, TieredPricingService::class, PriceFormatter::class );
+		// Currency handling is not gated on a context. The save hook has to
+		// see every write — editor, quick edit, REST, CSV import, WP-CLI — or
+		// the price shown and the price charged drift apart; the display
+		// filter serves the storefront, ajax variation lookups, the REST card
+		// renderer and the admin products list alike.
+		$this->hook(
+			$container,
+			TieredPricingService::class,
+			PriceFormatter::class,
+			ProductCurrency::class,
+			CurrencyPriceDisplay::class
+		);
+
+		add_action(
+			'bhc_schema_installed',
+			static function () use ( $container ): void {
+				$container->get( StoreCurrencyMigration::class )->run();
+			}
+		);
 	}
 }

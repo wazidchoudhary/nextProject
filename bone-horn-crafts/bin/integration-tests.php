@@ -27,6 +27,8 @@ use BoneHornCrafts\Core\Checkout\DeliveryEstimator;
 use BoneHornCrafts\Core\Checkout\PostcodeValidator;
 use BoneHornCrafts\Core\Database\Schema;
 use BoneHornCrafts\Core\Plugin;
+use BoneHornCrafts\Core\Pricing\Currency\ProductCurrency;
+use BoneHornCrafts\Core\Pricing\Currency\StoreCurrencyMigration;
 use BoneHornCrafts\Core\Pricing\DiscountCalculator;
 use BoneHornCrafts\Core\Product\Badges\BadgeResolver;
 use BoneHornCrafts\Core\Product\ProductMeta;
@@ -34,6 +36,7 @@ use BoneHornCrafts\Core\Product\ProductRepository;
 use BoneHornCrafts\Core\Recommendations\RecommendationService;
 use BoneHornCrafts\Core\Search\FilterRequest;
 use BoneHornCrafts\Core\Search\SearchService;
+use BoneHornCrafts\Core\Support\Options;
 use BoneHornCrafts\Core\Wishlist\WishlistRepository;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -525,6 +528,227 @@ if ( null !== $product_for_schema ) {
 		);
 	} else {
 		$t->assert( 'product page fetched for SEO assertions', false, $response->get_error_message() );
+	}
+}
+
+// ---------------------------------------------------------------------------
+$t->group( 'Pricing currency' );
+
+// Everything here runs on throwaway products and restores every option it
+// touches, so the suite can run against a store with a real catalogue.
+$cur_service  = $container->get( ProductCurrency::class );
+$cur_options  = $container->get( Options::class );
+$cur_settings = get_option( Options::OPTION_KEY, [] );
+$cur_store    = get_option( 'woocommerce_currency' );
+$cur_migrated = get_option( StoreCurrencyMigration::DONE_OPTION, false );
+$cur_cleanup  = [];
+
+/**
+ * Reloads a product from the database, bypassing the in-memory object.
+ *
+ * @param int $id Product id.
+ */
+$bhc_reload = static function ( int $id ): WC_Product {
+	clean_post_cache( $id );
+	wc_delete_product_transients( $id );
+
+	return wc_get_product( $id );
+};
+
+/**
+ * Sets an exchange rate the way the settings screen does.
+ *
+ * @param string $key  Options key.
+ * @param float  $rate Rate.
+ */
+$bhc_set_rate = static function ( string $key, float $rate ) use ( $cur_options ): void {
+	$cur_options->save( [ $key => (string) $rate ] );
+};
+
+try {
+	update_option( 'woocommerce_currency', 'USD' );
+	$bhc_set_rate( 'exchange_rate_inr', 88.0 );
+	$bhc_set_rate( 'exchange_rate_eur', 0.86 );
+
+	// The store migration: INR becomes USD once, and never again.
+	delete_option( StoreCurrencyMigration::DONE_OPTION );
+	update_option( 'woocommerce_currency', 'INR' );
+	$t->assert( 'migration moves an INR store to USD', $container->get( StoreCurrencyMigration::class )->run() );
+	$t->equals( 'store currency is USD after the migration', 'USD', get_option( 'woocommerce_currency' ) );
+	update_option( 'woocommerce_currency', 'INR' );
+	$t->assert( 'migration does not run a second time', ! $container->get( StoreCurrencyMigration::class )->run() );
+	$t->equals( 'a store switched back to INR by hand is left alone', 'INR', get_option( 'woocommerce_currency' ) );
+	update_option( 'woocommerce_currency', 'USD' );
+
+	// A product with no currency set is priced in the store currency.
+	$plain = new WC_Product_Simple();
+	$plain->set_name( 'BHC currency test (plain)' );
+	$plain->set_regular_price( '12.50' );
+	$plain->save();
+	$cur_cleanup[] = $plain->get_id();
+
+	$t->equals( 'unset currency means the store currency', 'USD', $cur_service->chosen( $bhc_reload( $plain->get_id() ) ) );
+	$t->assert( 'a store-currency product renders no conversion', ! str_contains( $bhc_reload( $plain->get_id() )->get_price_html(), '≈' ) );
+
+	// Priced in rupees from the editor: ₹880 at 88 is $10.00 charged.
+	$inr = new WC_Product_Simple();
+	$inr->set_name( 'BHC currency test (INR)' );
+	$inr->set_status( 'publish' );
+	$cur_service->apply( $inr, 'INR', '880', '' );
+	$inr->save();
+
+	$cur_cleanup[] = $inr->get_id();
+
+	$inr = $bhc_reload( $inr->get_id() );
+
+	$t->equals( 'charged regular price is converted to USD', '10.00', $inr->get_regular_price() );
+	$t->equals( 'active price follows', '10.00', $inr->get_price() );
+	$t->equals( 'own-currency price is kept as typed', '880', ProductMeta::source_regular_price( $inr ) );
+	$t->equals( 'currency is recorded', 'INR', ProductMeta::price_currency( $inr ) );
+
+	global $wpdb;
+	$lookup = $wpdb->get_var( $wpdb->prepare( "SELECT min_price FROM {$wpdb->prefix}wc_product_meta_lookup WHERE product_id = %d", $inr->get_id() ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	$t->assert( 'price lookup table (sorting, price filter) holds the USD amount', abs( (float) $lookup - 10.0 ) < 0.001, 'min_price ' . var_export( $lookup, true ) );
+
+	$html = $inr->get_price_html();
+	$t->assert( 'price shows in rupees', str_contains( $html, '&#8377;' ) && str_contains( $html, '880.00' ), wp_strip_all_tags( $html ) );
+	$t->assert( 'price shows the USD charge beside it', str_contains( $html, 'bhc-price__converted' ) && str_contains( $html, '10.00' ), wp_strip_all_tags( $html ) );
+
+	// A sale in rupees.
+	$cur_service->apply( $inr, 'INR', '880', '440' );
+	$inr->save();
+	$inr = $bhc_reload( $inr->get_id() );
+	$t->equals( 'charged sale price is converted', '5.00', $inr->get_sale_price() );
+	$t->equals( 'active price is the sale price', '5.00', $inr->get_price() );
+	$html = $inr->get_price_html();
+	$t->assert( 'sale shows was/now in rupees', str_contains( $html, '<del' ) && str_contains( $html, '440.00' ) && str_contains( $html, '880.00' ), wp_strip_all_tags( $html ) );
+
+	// A "sale" that is not below the regular price is dropped, as WooCommerce does.
+	$cur_service->apply( $inr, 'INR', '880', '900' );
+	$inr->save();
+	$inr = $bhc_reload( $inr->get_id() );
+	$t->equals( 'sale at or above regular is not a sale', '', $inr->get_sale_price() );
+	$t->equals( 'and its own-currency sale price is removed', '', ProductMeta::source_sale_price( $inr ) );
+
+	// Quick edit, REST, CSV import: the charged price changes directly.
+	$inr->set_regular_price( '20' );
+	$inr->save();
+	$inr = $bhc_reload( $inr->get_id() );
+	$t->equals( 'a direct USD edit re-derives the rupee price', '1760.00', ProductMeta::source_regular_price( $inr ) );
+	$t->equals( 'and keeps the USD the editor set', '20.00', wc_format_decimal( $inr->get_regular_price(), 2 ) );
+
+	// A new rate reprices every rupee product.
+	$cur_service->apply( $inr, 'INR', '880', '' );
+	$inr->save();
+	$bhc_set_rate( 'exchange_rate_inr', 80.0 );
+	$repriced = $cur_service->reprice_all();
+	$inr      = $bhc_reload( $inr->get_id() );
+	$t->equals( 'rate change reprices the product: ₹880 at 80 is $11.00', '11.00', $inr->get_regular_price() );
+	$t->assert( 'repricing reports the change', $repriced['changed'] >= 1, var_export( $repriced, true ) );
+	$t->equals( 'the rupee price does not move', '880', ProductMeta::source_regular_price( $inr ) );
+	$again = $cur_service->reprice_all();
+	$t->equals( 'repricing at an unchanged rate saves nothing', 0, $again['changed'] );
+	$bhc_set_rate( 'exchange_rate_inr', 88.0 );
+	$cur_service->reprice_all();
+
+	// Changing currency from the list keeps what customers pay.
+	$t->assert( 'switching to EUR reports a change', $cur_service->switch_currency( $bhc_reload( $inr->get_id() ), 'EUR' ) );
+	$inr = $bhc_reload( $inr->get_id() );
+	$t->equals( 'charged price is unchanged by a currency switch', '10.00', $inr->get_regular_price() );
+	$t->equals( 'own-currency price is re-expressed: $10 at 0.86 is €8.60', '8.60', ProductMeta::source_regular_price( $inr ) );
+	$t->assert( 'and shows in euros', str_contains( $inr->get_price_html(), '&euro;' ), wp_strip_all_tags( $inr->get_price_html() ) );
+	$cur_service->switch_currency( $inr, 'USD' );
+	$inr = $bhc_reload( $inr->get_id() );
+	$t->equals( 'switching back to the store currency clears the own-currency price', '', ProductMeta::price_currency( $inr ) );
+	$t->equals( 'and still charges the same', '10.00', $inr->get_regular_price() );
+
+	// An unknown currency falls back to the store currency.
+	$cur_service->apply( $inr, 'GBP', '5', '' );
+	$inr->save();
+	$t->equals( 'unsupported currency is treated as the store currency', '', ProductMeta::price_currency( $bhc_reload( $inr->get_id() ) ) );
+
+	// A variable product: the parent records the choice, variations the prices.
+	$size = new WC_Product_Attribute();
+	$size->set_name( 'Test size' );
+	$size->set_options( [ 'Small', 'Large' ] );
+	$size->set_visible( true );
+	$size->set_variation( true );
+
+	$variable = new WC_Product_Variable();
+	$variable->set_name( 'BHC currency test (variable)' );
+	$variable->set_status( 'publish' );
+	$variable->set_attributes( [ $size ] );
+	$variable->save();
+	$cur_cleanup[] = $variable->get_id();
+
+	$variation_ids = [];
+
+	$variation_prices = [
+		'Small' => '10',
+		'Large' => '20',
+	];
+
+	foreach ( $variation_prices as $option => $price ) {
+		$variation = new WC_Product_Variation();
+		$variation->set_parent_id( $variable->get_id() );
+		$variation->set_attributes( [ sanitize_title( 'Test size' ) => $option ] );
+		$variation->set_regular_price( $price );
+		$variation->set_status( 'publish' );
+		$variation->save();
+		$variation_ids[ $option ] = $variation->get_id();
+	}
+
+	WC_Product_Variable::sync( $variable->get_id() );
+	$cur_service->switch_currency( $bhc_reload( $variable->get_id() ), 'INR' );
+	$variable = $bhc_reload( $variable->get_id() );
+
+	$t->equals( 'variable product records the chosen currency', 'INR', $cur_service->chosen( $variable ) );
+	$t->equals( 'each variation is re-expressed in rupees', '1760.00', ProductMeta::source_regular_price( $bhc_reload( $variation_ids['Large'] ) ) );
+	$t->equals( 'variation charges are unchanged', '20.00', wc_format_decimal( $bhc_reload( $variation_ids['Large'] )->get_regular_price(), 2 ) );
+
+	$html = $variable->get_price_html();
+	$t->assert( 'variable price shows a rupee range', str_contains( $html, '880.00' ) && str_contains( $html, '1,760.00' ), wp_strip_all_tags( $html ) );
+	$t->assert( 'and the USD range beside it', str_contains( $html, 'bhc-price__converted' ) && str_contains( $html, '20.00' ), wp_strip_all_tags( $html ) );
+
+	// The editor prices one variation in rupees.
+	$small = $bhc_reload( $variation_ids['Small'] );
+	$cur_service->apply( $small, 'INR', '440', '' );
+	$small->save();
+	WC_Product_Variable::sync( $variable->get_id() );
+	$t->equals( 'variation priced from rupees', '5.00', $bhc_reload( $variation_ids['Small'] )->get_regular_price() );
+	$t->equals( 'variable product minimum follows', '5', (string) (float) $bhc_reload( $variable->get_id() )->get_variation_price( 'min' ) );
+
+	// The storefront renders it over HTTP, where the frontend context applies.
+	$response = wp_remote_get( get_permalink( $variable->get_id() ), [ 'timeout' => 25 ] );
+	$body     = (string) wp_remote_retrieve_body( $response );
+	$t->assert( 'product page shows the rupee range', str_contains( $body, '440.00' ) && str_contains( $body, 'bhc-price__converted' ), 'HTTP ' . wp_remote_retrieve_response_code( $response ) );
+
+	// Settings: a rate must be a positive number.
+	$bhc_set_rate( 'exchange_rate_inr', 88.0 );
+	$cur_options->save( [ 'exchange_rate_inr' => '0' ] );
+	$t->equals( 'a zero rate is rejected and the old one kept', 88.0, (float) $cur_options->get( 'exchange_rate_inr' ) );
+	$cur_options->save( [ 'exchange_rate_inr' => '87,5' ] );
+	$t->equals( 'a comma decimal is understood', 87.5, (float) $cur_options->get( 'exchange_rate_inr' ) );
+} finally {
+	foreach ( $cur_cleanup as $cleanup_id ) {
+		$cleanup = wc_get_product( $cleanup_id );
+
+		if ( $cleanup instanceof WC_Product_Variable ) {
+			foreach ( $cleanup->get_children() as $child_id ) {
+				wp_delete_post( $child_id, true );
+			}
+		}
+
+		wp_delete_post( $cleanup_id, true );
+	}
+
+	update_option( Options::OPTION_KEY, $cur_settings );
+	update_option( 'woocommerce_currency', $cur_store );
+
+	if ( false === $cur_migrated ) {
+		delete_option( StoreCurrencyMigration::DONE_OPTION );
+	} else {
+		update_option( StoreCurrencyMigration::DONE_OPTION, $cur_migrated, false );
 	}
 }
 

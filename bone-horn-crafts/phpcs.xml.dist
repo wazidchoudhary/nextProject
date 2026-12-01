@@ -108,12 +108,14 @@
 		<exclude-pattern>*/woocommerce/*</exclude-pattern>
 	</rule>
 
-	<!-- The container is deliberately WordPress-free: it is unit tested with no
-	     WordPress loaded, and its exception messages are built from class names in
-	     source, never from a request. Escaping them would add a WordPress
-	     dependency to the one class that must not have one. -->
+	<!-- The container and the exchange-rate arithmetic are deliberately
+	     WordPress-free: both are unit tested with no WordPress loaded. Their
+	     exception messages name a class or a currency code for a developer
+	     reading a log, and are never printed to a page. Escaping them would add
+	     a WordPress dependency to classes that must not have one. -->
 	<rule ref="WordPress.Security.EscapeOutput.ExceptionNotEscaped">
 		<exclude-pattern>*/src/Container.php</exclude-pattern>
+		<exclude-pattern>*/src/Pricing/Currency/ExchangeRates.php</exclude-pattern>
 	</rule>
 
 	<!-- Test harnesses: PHPUnit method names are the documentation, fixtures are

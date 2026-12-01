@@ -17,6 +17,10 @@ use BoneHornCrafts\Core\Cache\CacheManager;
 use BoneHornCrafts\Core\Container;
 use BoneHornCrafts\Core\Contracts\ContainerInterface;
 use BoneHornCrafts\Core\Contracts\LoggerInterface;
+use BoneHornCrafts\Core\Pricing\Currency\ProductCurrency;
+use BoneHornCrafts\Core\Pricing\Currency\StoreCurrencies;
+use BoneHornCrafts\Core\Product\Admin\CurrencyColumn;
+use BoneHornCrafts\Core\Product\Admin\CurrencyFields;
 use BoneHornCrafts\Core\Product\Admin\ProductDataPanel;
 use BoneHornCrafts\Core\Product\Admin\QuickImageColumn;
 use BoneHornCrafts\Core\Product\Attributes\AttributeRegistrar;
@@ -110,6 +114,22 @@ final class ProductServiceProvider extends AbstractServiceProvider {
 		);
 
 		$container->singleton(
+			CurrencyFields::class,
+			static fn ( Container $c ): CurrencyFields => new CurrencyFields(
+				$c->get( ProductCurrency::class ),
+				$c->get( StoreCurrencies::class )
+			)
+		);
+
+		$container->singleton(
+			CurrencyColumn::class,
+			static fn ( Container $c ): CurrencyColumn => new CurrencyColumn(
+				$c->get( ProductCurrency::class ),
+				$c->get( StoreCurrencies::class )
+			)
+		);
+
+		$container->singleton(
 			QuickImageColumn::class,
 			static fn ( Container $c ): QuickImageColumn => new QuickImageColumn(
 				$c->get( CacheManager::class ),
@@ -142,6 +162,12 @@ final class ProductServiceProvider extends AbstractServiceProvider {
 		// needed it, and admin-ajax answered with a bare "0".
 		if ( $context->is_admin() || $context->is_ajax() ) {
 			$this->hook( $container, QuickImageColumn::class );
+
+			// Same reason, more of it: WooCommerce loads and saves variations
+			// over admin-ajax, and quick edit posts to admin-ajax and
+			// re-renders the edited row there. Every one of those requests
+			// needs the currency fields, the column and their save handlers.
+			$this->hook( $container, CurrencyFields::class, CurrencyColumn::class );
 		}
 
 		if ( $context->is_admin() ) {

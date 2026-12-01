@@ -61,6 +61,26 @@ Tuesday than at a customer's checkout on a Friday.
 makes no network call: a health screen that phones PayPal on every load hangs
 when the network is the thing being diagnosed.
 
+**The store currency has to be one PayPal will take.** PayPal does not accept
+rupees from buyers outside India, so a store charging in INR loses the PayPal
+buttons at checkout while every gateway setting looks correct. The health check
+and `wp bhc currency status` both flag it. The production store was in exactly
+that state — INR, with every price entered as a dollar amount — and
+`StoreCurrencyMigration` moves it to USD on the version 5 schema upgrade without
+changing any price. Products can still be *priced* in rupees or euros; see
+[woocommerce-features.md](woocommerce-features.md#pricing-currency-per-product).
+
+**Going live, in order:**
+
+1. Deploy, then open any wp-admin page once so the schema upgrade runs.
+   Confirm Bone Horn Crafts → Settings shows **Checkout currency: United States
+   (US) dollar**.
+2. WooCommerce → Settings → Payments → PayPal: connect the **live** PayPal
+   account (or define the constants above), and check sandbox is off.
+3. Enable the PayPal gateway itself, not only the standalone card button.
+4. `wp bhc payments verify`, where SSH is available.
+5. Place one small real order, then refund it from the order screen.
+
 **Demo gateways are guarded, not merely documented.** The seeder skips them
 entirely on production and whenever a real gateway is already live, and
 `Payments\GatewayGuard` removes them from checkout on production even if they
@@ -330,7 +350,7 @@ Deployments are reversible if you keep them so:
 * Tag every release; deploy tags, not branches.
 * `dbDelta()` is additive, so a rollback of code does not need a rollback of
   schema — but take a database snapshot before any deploy that changes
-  `Installer::DB_VERSION` (currently `3`).
+  `Installer::DB_VERSION` (currently `5`).
 * The three custom tables survive deactivation. Only `uninstall.php` drops them,
   and only when the setting says so: it reads `bhc_settings` and returns
   immediately unless `delete_data_on_uninstall` is set, which is `false` by

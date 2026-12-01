@@ -13,6 +13,8 @@ defined( 'ABSPATH' ) || exit;
 
 use BoneHornCrafts\Core\Cache\CacheManager;
 use BoneHornCrafts\Core\Cache\Invalidator;
+use BoneHornCrafts\Core\Pricing\Currency\ProductCurrency;
+use BoneHornCrafts\Core\Pricing\Currency\StoreCurrencies;
 use BoneHornCrafts\Core\Security\Capabilities;
 use BoneHornCrafts\Core\Support\Options;
 
@@ -31,10 +33,17 @@ final class SettingsPage {
 	/**
 	 * Constructor.
 	 *
-	 * @param Options      $options Settings.
-	 * @param CacheManager $cache   Cache manager.
+	 * @param Options         $options    Settings.
+	 * @param CacheManager    $cache      Cache manager.
+	 * @param StoreCurrencies $currencies Store currency and rates.
+	 * @param ProductCurrency $pricing    Per-product currency, for repricing.
 	 */
-	public function __construct( private Options $options, private CacheManager $cache ) {}
+	public function __construct(
+		private Options $options,
+		private CacheManager $cache,
+		private StoreCurrencies $currencies,
+		private ProductCurrency $pricing
+	) {}
 
 	/**
 	 * Handles the settings POST.
@@ -65,7 +74,22 @@ final class SettingsPage {
 			}
 		}
 
+		$rates_before = $this->rates_snapshot();
+
 		$this->options->save( $input );
+
+		// A new rate changes what customers are charged for every product
+		// priced in that currency, so those prices are recomputed now rather
+		// than drifting until somebody happens to re-save each product.
+		$args = [
+			'page'    => AdminMenu::SETTINGS_SLUG,
+			'updated' => 'true',
+		];
+
+		if ( $rates_before !== $this->rates_snapshot() ) {
+			$result           = $this->pricing->reprice_all();
+			$args['repriced'] = $result['changed'];
+		}
 
 		if ( isset( $_POST['bhc_flush_cache'] ) ) {
 			foreach ( Invalidator::ALL_GROUPS as $group ) {
@@ -73,15 +97,7 @@ final class SettingsPage {
 			}
 		}
 
-		wp_safe_redirect(
-			add_query_arg(
-				[
-					'page'    => AdminMenu::SETTINGS_SLUG,
-					'updated' => 'true',
-				],
-				admin_url( 'admin.php' )
-			)
-		);
+		wp_safe_redirect( add_query_arg( $args, admin_url( 'admin.php' ) ) );
 
 		exit;
 	}
@@ -104,6 +120,25 @@ final class SettingsPage {
 			printf(
 				'<div class="notice notice-success is-dismissible"><p>%s</p></div>',
 				esc_html__( 'Settings saved.', 'bhc-commerce-core' )
+			);
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only count from our own redirect.
+		if ( isset( $_GET['repriced'] ) ) {
+			printf(
+				'<div class="notice notice-info is-dismissible"><p>%s</p></div>',
+				esc_html(
+					sprintf(
+						/* translators: %d: number of products and variations whose charged price changed. */
+						_n(
+							'Exchange rates changed: %d price recalculated.',
+							'Exchange rates changed: %d prices recalculated.',
+							absint( $_GET['repriced'] ), // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+							'bhc-commerce-core'
+						),
+						absint( $_GET['repriced'] ) // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+					)
+				)
 			);
 		}
 
@@ -136,6 +171,7 @@ final class SettingsPage {
 		$this->text_row( 'organization_email', __( 'Public contact email', 'bhc-commerce-core' ), (string) $settings['organization_email'], '' );
 		$this->text_row( 'organization_phone', __( 'Public contact phone', 'bhc-commerce-core' ), (string) $settings['organization_phone'], '' );
 		$this->text_row( 'legal_entity', __( 'Manufacturing entity', 'bhc-commerce-core' ), (string) $settings['legal_entity'], __( 'Shown in the footer credit and as the manufacturer in structured data.', 'bhc-commerce-core' ) );
+		$this->currency_rows( $settings );
 		$this->number_row( 'index_batch_size', __( 'Index batch size', 'bhc-commerce-core' ), (int) $settings['index_batch_size'], 10, 200 );
 		$this->checkbox_row( 'delete_data_on_uninstall', __( 'Delete data on uninstall', 'bhc-commerce-core' ), __( 'Drop the wishlist, affinity and stats tables when the plugin is deleted. Deactivating never deletes anything.', 'bhc-commerce-core' ), (bool) $settings['delete_data_on_uninstall'] );
 
@@ -149,6 +185,64 @@ final class SettingsPage {
 		submit_button( __( 'Save settings', 'bhc-commerce-core' ) );
 
 		echo '</form></div>';
+	}
+
+	/**
+	 * The store currency, and a rate row per currency a product can be priced in.
+	 *
+	 * @param array<string, mixed> $settings Current settings.
+	 */
+	private function currency_rows( array $settings ): void {
+		$store = $this->currencies->store();
+
+		printf(
+			'<tr><th scope="row">%1$s</th><td><strong>%2$s</strong><p class="description">%3$s</p></td></tr>',
+			esc_html__( 'Checkout currency', 'bhc-commerce-core' ),
+			esc_html( $this->currencies->label( $store ) ),
+			esc_html(
+				'INR' === $store
+					? __( 'PayPal does not accept rupees from buyers outside India, so PayPal checkout will not work in this currency. Change it to US dollar under WooCommerce → Settings → General.', 'bhc-commerce-core' )
+					: __( 'What customers pay in at the cart, checkout and PayPal, whatever currency a product is priced in. Set under WooCommerce → Settings → General.', 'bhc-commerce-core' )
+			)
+		);
+
+		foreach ( StoreCurrencies::RATE_KEYS as $code => $key ) {
+			printf(
+				'<tr><th scope="row"><label for="bhc_%1$s">%2$s</label></th><td>1 USD = <input type="text" inputmode="decimal" id="bhc_%1$s" name="bhc_%1$s" value="%3$s" class="small-text" /> %4$s<p class="description">%5$s</p></td></tr>',
+				esc_attr( $key ),
+				esc_html(
+					sprintf(
+						/* translators: %s: currency name and symbol, e.g. "Indian rupee (₹)". */
+						__( 'Exchange rate: %s', 'bhc-commerce-core' ),
+						$this->currencies->label( $code )
+					)
+				),
+				esc_attr( rtrim( rtrim( number_format( (float) $settings[ $key ], 6, '.', '' ), '0' ), '.' ) ),
+				esc_html( $code ),
+				esc_html(
+					sprintf(
+						/* translators: %s: currency code. */
+						__( 'Used for products priced in %s. Saving a new rate recalculates what customers are charged for each of them.', 'bhc-commerce-core' ),
+						$code
+					)
+				)
+			);
+		}
+	}
+
+	/**
+	 * The rates as stored, for change detection.
+	 *
+	 * @return array<string, float>
+	 */
+	private function rates_snapshot(): array {
+		$rates = [];
+
+		foreach ( StoreCurrencies::RATE_KEYS as $code => $key ) {
+			$rates[ $code ] = (float) $this->options->get( $key );
+		}
+
+		return $rates;
 	}
 
 	/**

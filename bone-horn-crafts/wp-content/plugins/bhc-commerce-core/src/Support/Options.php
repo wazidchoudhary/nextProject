@@ -59,6 +59,13 @@ final class Options {
 			'legal_entity'               => 'AS International',
 			'canonical_host'             => 'https://www.bonehorncrafts.com',
 			'index_batch_size'           => 40,
+			// "1 USD = N" for the currencies a product can be priced in. Only
+			// products priced in that currency use them; a store where every
+			// product is in the store currency never reads either. Starting
+			// values, not live rates: check them before pricing anything in
+			// rupees or euros.
+			'exchange_rate_eur'          => 0.86,
+			'exchange_rate_inr'          => 88.0,
 			'log_level'                  => 'info',
 			// Off by default: uninstalling a plugin should not be able to destroy
 			// wishlists and merchandising history by accident. See uninstall.php.
@@ -184,6 +191,7 @@ final class Options {
 			$clean[ $key ] = match ( true ) {
 				'canonical_host' === $key     => self::valid_host( (string) $value, (string) $current ),
 				'organization_email' === $key => sanitize_email( (string) $value ) ?: (string) $current,
+				str_starts_with( $key, 'exchange_rate_' ) => self::valid_rate( $value, (float) $current ),
 				is_bool( $default )           => (bool) $value,
 				is_int( $default )            => max( 0, (int) $value ),
 				is_float( $default )          => (float) $value,
@@ -192,6 +200,28 @@ final class Options {
 		}
 
 		return $clean;
+	}
+
+	/**
+	 * Accepts an exchange rate only if it is a positive number.
+	 *
+	 * A rate of zero would price every product in that currency at nothing,
+	 * and "88,50" typed the European way would otherwise be cast to 88. Either
+	 * keeps the previous rate instead.
+	 *
+	 * @param mixed $value    Submitted value.
+	 * @param float $fallback Rate to keep when the input is unusable.
+	 */
+	private static function valid_rate( mixed $value, float $fallback ): float {
+		$value = str_replace( ',', '.', trim( (string) $value ) );
+
+		if ( ! is_numeric( $value ) ) {
+			return $fallback;
+		}
+
+		$rate = round( (float) $value, 6 );
+
+		return $rate > 0 && $rate < 1000000 ? $rate : $fallback;
 	}
 
 	/**
