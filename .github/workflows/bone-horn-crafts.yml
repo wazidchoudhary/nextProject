@@ -137,9 +137,9 @@ jobs:
       - name: Health check
         run: wp --path="${HOME}/wp-demo" --allow-root bhc health-check --strict
 
-      - name: Integration assertions
-        run: wp --path="${HOME}/wp-demo" --allow-root eval-file bin/integration-tests.php
-
+      # Served before the integration assertions, not after: several of them
+      # (search, SEO output, the rendered product page) fetch real pages over
+      # HTTP, because the code under test only hooks in a frontend request.
       - name: Serve the store
         run: |
           PHP_CLI_SERVER_WORKERS=6 php -S localhost:8088 -t "${HOME}/wp-demo" "${HOME}/wp-demo/router.php" &
@@ -149,6 +149,9 @@ jobs:
           done
           echo "Store did not come up" >&2
           exit 1
+
+      - name: Integration assertions
+        run: wp --path="${HOME}/wp-demo" --allow-root eval-file bin/integration-tests.php
 
       - name: Install Playwright
         run: |
